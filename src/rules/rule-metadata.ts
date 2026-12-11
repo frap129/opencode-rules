@@ -30,6 +30,7 @@ export interface RuleHook {
 interface ParsedFrontmatter {
   name?: unknown;
   globs?: unknown;
+  paths?: unknown;
   fileContains?: unknown;
   keywords?: unknown;
   tools?: unknown;
@@ -45,7 +46,6 @@ interface ParsedFrontmatter {
 }
 
 type StringArrayField =
-  | 'globs'
   | 'keywords'
   | 'tools'
   | 'model'
@@ -82,6 +82,38 @@ function extractStringArray(value: unknown): string[] | undefined {
   return result.length > 0 ? result : undefined;
 }
 
+// Split on commas that are not inside {...} so `*.{ts,tsx}` stays intact.
+function splitGlobList(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of value) {
+    if (ch === '{') depth++;
+    else if (ch === '}' && depth > 0) depth--;
+    if (ch === ',' && depth === 0) {
+      parts.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current);
+  return parts;
+}
+
+// Accepts a YAML list or a comma-separated string.
+function extractGlobs(value: unknown): string[] | undefined {
+  if (typeof value === 'string') {
+    return extractStringArray(splitGlobList(value));
+  }
+  if (Array.isArray(value)) {
+    return extractStringArray(
+      value.flatMap(v => (typeof v === 'string' ? splitGlobList(v) : []))
+    );
+  }
+  return undefined;
+}
+
 export function parseRuleMetadata(content: string): RuleMetadata | null {
   if (!content.startsWith('---')) {
     return null;
@@ -109,8 +141,13 @@ export function parseRuleMetadata(content: string): RuleMetadata | null {
       metadata.name = parsed.name.trim();
     }
 
+    // `globs` wins; fall back to `paths` (YAML list or comma-separated).
+    const globs = extractGlobs(parsed.globs) ?? extractGlobs(parsed.paths);
+    if (globs) {
+      metadata.globs = globs;
+    }
+
     const arrayFields: StringArrayField[] = [
-      'globs',
       'keywords',
       'tools',
       'model',
